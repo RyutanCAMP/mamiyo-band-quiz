@@ -1,0 +1,179 @@
+// 札幌ライブ応援診断 E2E 試験（Chrome ヘッドレス）
+import puppeteer from 'puppeteer-core';
+import twitter from 'twitter-text';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { serve } from './server.mjs';
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+mkdirSync(OUT, { recursive: true });
+const PORT = 8801, BASE = `http://127.0.0.1:${PORT}`;
+const srv = await serve(ROOT, PORT);
+const results = [];
+const ok = (name, pass, detail = '') => { results.push({ name, pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
+
+const DEVICES = {
+  pc: { width: 1280, height: 800, ua: null, mobile: false },
+  iphone: { width: 390, height: 844, mobile: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
+  android: { width: 412, height: 915, mobile: true, ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36' },
+  small: { width: 320, height: 568, mobile: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1' },
+};
+const NAMES = ['ボラスタ', 'オンラインボラスタ', '一般', '全力応援', 'MBB全力応援団長'];
+const IDS = ['volunteer', 'online', 'audience', 'cheer', 'mbb'];
+
+import { spawn } from 'node:child_process';
+const chrome = { kill() {} };
+let browser;
+for (let i = 0; i < 40 && !browser; i++) { try { browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null }); } catch { await new Promise(r => setTimeout(r, 250)); } }
+await browser.defaultBrowserContext().overridePermissions(BASE, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
+
+async function open(dev, url) {
+  const page = await browser.newPage();
+  const d = DEVICES[dev];
+  await page.setViewport({ width: d.width, height: d.height, isMobile: d.mobile, hasTouch: d.mobile, deviceScaleFactor: 1 });
+  if (d.ua) await page.setUserAgent(d.ua);
+  page._errors = []; page._nav = [];
+  page.on('pageerror', e => page._errors.push(String(e)));
+  page.on('console', m => { if (m.type() === 'error') page._errors.push(m.text()); });
+  await page.setRequestInterception(true);
+  page.on('request', r => {
+    const u = r.url();
+    if (u.startsWith(BASE) || u.startsWith('data:')) return r.continue();
+    if (r.isNavigationRequest()) { page._nav.push(u); return r.respond({ status: 204, body: '' }); }
+    r.abort();
+  });
+  await page.goto(url, { waitUntil: 'load' });
+  return page;
+}
+
+// 各タイプになる回答（激レア抽選は外した状態で総当たり）
+const probe = await open('pc', BASE + '/');
+const combos = await probe.evaluate(() => {
+  const found = {};
+  for (let n = 0; n < 1024; n++) {
+    const a = [0, 1, 2, 3, 4].map(i => (n >> (2 * i)) & 3);
+    const r = classify(a, 1);
+    if (!(r in found)) found[r] = a;
+  }
+  return found;
+});
+ok('総当たりで4タイプ到達可能', [0, 1, 2, 3].every(k => combos[k]), JSON.stringify(combos));
+// 激レアの抽選率（変更していないことの確認）
+const rare = await probe.evaluate(() => { let c = 0; const N = 200000; for (let i = 0; i < N; i++) if (classify([0, 0, 0, 0, 0], Math.random()) === 4) c++; return c / N; });
+ok('激レア出現率は従来どおり（約5%・画面には出さない）', Math.abs(rare - 0.05) < 0.004, (rare * 100).toFixed(2) + '%');
+await probe.close();
+
+for (const dev of Object.keys(DEVICES)) {
+  for (let t = 0; t < 5; t++) {
+    const page = await open(dev, BASE + '/');
+    const answers = t === 4 ? combos[0] : combos[t];
+    await page.click('#start');
+    // 回答（3問目で一度「前の質問」に戻ってから再回答）
+    for (let q = 0; q < 5; q++) {
+      await page.waitForFunction(i => document.getElementById('count').textContent === `${i + 1} / 5`, {}, q);
+      if (t === 0 && q === 2) {
+        await page.click('#back');
+        await page.waitForFunction(() => document.getElementById('count').textContent === '2 / 5');
+        await page.click(`#choices button[data-choice="${answers[1]}"]`);
+        await page.waitForFunction(() => document.getElementById('count').textContent === '3 / 5');
+      }
+      if (q === 4) {
+        // 最後の回答の直前に激レア抽選を固定（t=4 は当たり、それ以外は外れ）
+        await page.evaluate(v => { const r = Math.random; let first = true; Math.random = () => first ? (first = false, v) : r(); }, t === 4 ? 0.01 : 0.99);
+      }
+      await page.click(`#choices button[data-choice="${answers[q]}"]`);
+    }
+    await page.waitForFunction(() => !document.getElementById('revealStage').classList.contains('hidden') || !document.getElementById('result').classList.contains('hidden'));
+    const stageText = await page.$eval('#stageResult', e => e.textContent);
+    if (dev === 'iphone') { await new Promise(r => setTimeout(r, 1300)); await page.screenshot({ path: `${OUT}/${dev}-stage-${IDS[t]}.png` }); }
+    await page.waitForFunction(() => !document.getElementById('result').classList.contains('hidden'), { timeout: 5000 });
+    const name = await page.$eval('#name', e => e.textContent);
+    ok(`[${dev}] 結果${t + 1} ${NAMES[t]} 表示`, name === NAMES[t] && stageText === NAMES[t], `画面=${name} 演出=${stageText}`);
+    const rareCls = await page.$eval('#result', e => e.classList.contains('rare'));
+    ok(`[${dev}] 結果${t + 1} 激レア演出の有無`, rareCls === (t === 4));
+    const text = await page.evaluate(() => document.body.innerText);
+    ok(`[${dev}] 結果${t + 1} 確率を表示しない`, !/確率|\d+\s*[%％]/.test(text));
+    ok(`[${dev}] 結果${t + 1} 制作クレジット`, text.includes('制作：りゅうたんAI'));
+    const cd = await page.$eval('#countResult', e => e.textContent);
+    ok(`[${dev}] 結果${t + 1} カウントダウン`, /札幌ライブまで あと\d+日/.test(cd), cd);
+    const ticket = await page.$eval('#ticket', e => e.href + ' ' + e.target);
+    ok(`[${dev}] 結果${t + 1} チケットリンク`, ticket === 'https://peatix.com/event/5183023 _blank');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    ok(`[${dev}] 結果${t + 1} 横はみ出しなし`, !overflow);
+    await page.screenshot({ path: `${OUT}/${dev}-result-${IDS[t]}.png`, fullPage: true });
+
+    if (dev === 'iphone' || dev === 'pc') {
+      // LINE
+      await page.click('#line'); await new Promise(r => setTimeout(r, 300));
+      const lineUrl = page._nav.find(u => u.includes('line.me'));
+      const lineText = lineUrl ? decodeURIComponent(new URL(lineUrl).searchParams.get('text')) : '';
+      const lines = lineText.split('\n');
+      const width = s => [...s].reduce((w, c) => w + (c.charCodeAt(0) < 0x100 ? 0.5 : 1), 0);
+      ok(`[${dev}] 結果${t + 1} LINE 共有URL`, !!lineUrl && lineUrl.startsWith('https://line.me/R/share?text='), lineUrl?.slice(0, 40));
+      ok(`[${dev}] 結果${t + 1} LINE 空白行なし・1行16字以内`, !lines.includes('') && lines.slice(0, -1).every(l => width(l) <= 16), 'max=' + Math.max(...lines.slice(0, -1).map(width)));
+      ok(`[${dev}] 結果${t + 1} LINE 公式URL`, lines.at(-1) === `https://mamiyoband-live.web.app/s/${IDS[t]}` && lineText.includes(`「${NAMES[t]}」`));
+      if (dev === 'iphone') writeFileSync(`${OUT}/line-${IDS[t]}.txt`, lineText);
+      // X
+      page._nav.length = 0;
+      await page.click('#xshare'); await new Promise(r => setTimeout(r, 300));
+      const xUrl = page._nav.find(u => u.includes('twitter.com') || u.includes('x.com'));
+      const xp = xUrl ? new URL(xUrl).searchParams : new URLSearchParams();
+      const xFull = (xp.get('text') || '') + ' ' + (xp.get('url') || '');
+      const parsed = twitter.parseTweet(xFull);
+      ok(`[${dev}] 結果${t + 1} X 文字数OK`, parsed.valid, `weighted=${parsed.weightedLength}/280`);
+      ok(`[${dev}] 結果${t + 1} X ハッシュタグ4種`, ['#マミヨバンド', '#マミヨバンド応援診断', '#札幌ライブ', '#Reyou'].every(h => (xp.get('text') || '').split(/\s/).includes(h)));
+      ok(`[${dev}] 結果${t + 1} X 公式URL`, xp.get('url') === `https://mamiyoband-live.web.app/s/${IDS[t]}`);
+      if (dev === 'iphone') writeFileSync(`${OUT}/x-${IDS[t]}.txt`, xFull);
+      // Facebook（コピー → シェア）
+      page._nav.length = 0;
+      await page.click('#fb'); await new Promise(r => setTimeout(r, 1300));
+      const fbUrl = page._nav.find(u => u.includes('facebook.com'));
+      ok(`[${dev}] 結果${t + 1} Facebook 共有URL`, fbUrl === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(`https://mamiyoband-live.web.app/s/${IDS[t]}`), fbUrl);
+      const clip = await page.evaluate(() => navigator.clipboard.readText());
+      ok(`[${dev}] 結果${t + 1} Facebook 投稿文コピー`, clip.includes(`「${NAMES[t]}」`) && clip.includes('#マミヨバンド応援診断') && clip.endsWith(`/s/${IDS[t]}`));
+      if (dev === 'iphone') writeFileSync(`${OUT}/facebook-${IDS[t]}.txt`, clip);
+    }
+    // もう一度診断する
+    await page.click('#again');
+    const introVisible = await page.$eval('#intro', e => !e.classList.contains('hidden'));
+    await page.click('#start');
+    const restart = await page.$eval('#count', e => e.textContent);
+    ok(`[${dev}] 結果${t + 1} もう一度診断する`, introVisible && restart === '1 / 5');
+    ok(`[${dev}] 結果${t + 1} JSエラーなし`, page._errors.length === 0, page._errors.join(' | '));
+    await page.close();
+  }
+  // トップ画面
+  const page = await open(dev, BASE + '/');
+  await page.screenshot({ path: `${OUT}/${dev}-intro.png`, fullPage: true });
+  await page.click('#start'); await page.screenshot({ path: `${OUT}/${dev}-quiz.png` });
+  const backHidden = await page.$eval('#back', e => getComputedStyle(e).visibility);
+  ok(`[${dev}] 1問目は「前の質問」非表示`, backHidden === 'hidden');
+  await page.close();
+
+  // 共有ページ
+  for (let t = 0; t < 5; t++) {
+    const sp = await open(dev, `${BASE}/s/${IDS[t]}`);
+    const meta = await sp.evaluate(() => Object.fromEntries([...document.querySelectorAll('meta[property^="og:"],meta[name^="twitter:"]')].map(m => [m.getAttribute('property') || m.name, m.content])));
+    ok(`[${dev}] 共有${t + 1} OGP タイトル一致`, meta['og:title'] === `私の応援タイプは「${NAMES[t]}」！` && meta['twitter:title'] === meta['og:title']);
+    ok(`[${dev}] 共有${t + 1} OGP 画像は絶対URL・結果別`, meta['og:image'].startsWith(`https://mamiyoband-live.web.app/og/`) && meta['og:image'].includes(`/${IDS[t]}.jpg`) && meta['twitter:image'] === meta['og:image'] && meta['twitter:card'] === 'summary_large_image');
+    ok(`[${dev}] 共有${t + 1} og:url`, meta['og:url'] === `https://mamiyoband-live.web.app/s/${IDS[t]}`);
+    const h2 = await sp.$eval('h2', e => e.textContent);
+    ok(`[${dev}] 共有${t + 1} 本文の結果名`, h2 === NAMES[t]);
+    const bg = await sp.evaluate(() => getComputedStyle(document.querySelector('main')).backgroundImage);
+    ok(`[${dev}] 共有${t + 1} CSS正常（背景グラデーション有効）`, bg.includes('linear-gradient') && bg.includes('url('), bg.slice(0, 60));
+    const overflow = await sp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    ok(`[${dev}] 共有${t + 1} 横はみ出しなし`, !overflow);
+    if (dev === 'iphone') await sp.screenshot({ path: `${OUT}/${dev}-share-${IDS[t]}.png`, fullPage: true });
+    await Promise.all([sp.waitForNavigation({ waitUntil: 'load' }), sp.click('a.primary[href="../index.html"]')]);
+    const back = await sp.evaluate(() => location.pathname + ' ' + !document.getElementById('intro').classList.contains('hidden'));
+    ok(`[${dev}] 共有${t + 1} 診断へ戻る`, back === '/ true', back);
+    ok(`[${dev}] 共有${t + 1} JSエラーなし`, sp._errors.length === 0, sp._errors.join(' | '));
+    await sp.close();
+  }
+}
+
+await browser.close(); chrome.kill(); srv.close();
+const fail = results.filter(r => !r.pass);
+writeFileSync(`${OUT}/results.json`, JSON.stringify(results, null, 1));
+console.log(`\n合計 ${results.length} 件 / 合格 ${results.length - fail.length} / 不合格 ${fail.length}`);
+process.exit(fail.length ? 1 : 0);
