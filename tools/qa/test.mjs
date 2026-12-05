@@ -131,11 +131,13 @@ for (const dev of Object.keys(DEVICES)) {
       ok(`[${dev}] 結果${t + 1} X 共有URL`, xp.get('url') === SHARE(t));
       ok(`[${dev}] 結果${t + 1} X 投稿文に診断名`, (xp.get('text') || '').includes(`「${NAMES[t]}」`));
       if (dev === 'iphone') writeFileSync(`${OUT}/x-${IDS[t]}.txt`, xFull);
-      // Facebook（シェア画面を開くだけ）
+      // Facebook（投稿文をコピー → シェア画面）
       page._nav.length = 0;
       await page.click('#fb'); await new Promise(r => setTimeout(r, 300));
       const fbUrl = page._nav.find(u => u.includes('facebook.com'));
       ok(`[${dev}] 結果${t + 1} Facebook 共有URL`, page._nav.length === 1 && fbUrl === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(SHARE(t)), fbUrl);
+      const fbt = await page.evaluate(() => ({ toast: document.getElementById('toast').textContent, shown: document.getElementById('toast').classList.contains('show'), manual: !document.getElementById('manualCopy').classList.contains('hidden') }));
+      ok(`[${dev}] 結果${t + 1} Facebook「投稿文をコピーしました」`, fbt.toast === '投稿文をコピーしました' && fbt.shown && !fbt.manual, JSON.stringify(fbt));
     }
     // もう一度診断する
     await page.click('#again');
@@ -235,12 +237,12 @@ for (let t = 0; t < 5; t++) {
 {
   const page = await openScreen('iphone', BASE + '/');
   await page.evaluate(() => { result = 0; showResult(); });
-  const gone = await page.evaluate(() => ['copyPost', 'fbhint', 'manualCopy', 'fbText', 'fbGo', 'saveImg', 'savehint', 'skipStage'].filter(id => document.getElementById(id)));
-  ok('削除した部品（FBコピー・画像を保存・スキップ）が残っていない', gone.length === 0, gone.join());
-  const fns = await page.evaluate(() => ['copyFacebookPost', 'showManualCopy', 'resetShare', 'legacyCopy', 'copyText', 'saveImage'].filter(f => typeof window[f] === 'function'));
+  const gone = await page.evaluate(() => ['copyPost', 'saveImg', 'savehint', 'skipStage'].filter(id => document.getElementById(id)));
+  ok('削除した部品（FBコピーボタン・画像を保存・スキップ）が残っていない', gone.length === 0, gone.join());
+  const fns = await page.evaluate(() => ['copyFacebookPost', 'copyText', 'saveImage'].filter(f => typeof window[f] === 'function'));
   ok('削除した関数が残っていない', fns.length === 0, fns.join());
   ok('スキップのCSSが残っていない', !(await page.content()).includes('skip-stage'));
-  const btns = await page.$$eval('#result button, #result a.primary', bs => bs.map(b => b.id || b.textContent.trim()));
+  const btns = await page.$$eval('#result button, #result a.primary, #result a.ticketbtn', bs => bs.map(b => b.id || b.textContent.trim()));
   ok('結果画面のボタンは チケット・FB・LINE・X・もう一度 のみ', JSON.stringify(btns) === JSON.stringify(['ticket', 'fb', 'line', 'xshare', 'again']), JSON.stringify(btns));
   await page.close();
 }
@@ -421,6 +423,72 @@ ok('正式画像 og/final は配信される', (await status(`${BASE}/og/final/t
   const t = await sp.evaluate(() => ({ title: document.title, h2: document.querySelector('h2').textContent, body: document.body.innerText }));
   ok('共有ページ（/s/audience のまま）の title・見出しが「ライブ参加」', t.title === '札幌ライブ応援診断 | ライブ参加' && t.h2 === 'ライブ参加' && !t.body.includes('一般'), JSON.stringify({ title: t.title, h2: t.h2 }));
   await sp.close(); await page.close();
+}
+
+// ── Facebook：クリックの中でコピー → 新しいタブ／コピーできないときは手で
+for (const dev of ['iphone', 'small']) {
+  const ctx = browser.defaultBrowserContext();
+  await ctx.overridePermissions(BASE, ['clipboard-read', 'clipboard-write']).catch(e => console.log('perm:', e.message));
+  const page = await openScreen(dev, BASE + '/');
+  await page.evaluate(() => { result = 3; showResult();
+    window.__order = []; const ex = document.execCommand.bind(document), wo = window.open;
+    document.execCommand = c => { const r = ex(c); window.__order.push('copy:' + r); return r; };
+    window.open = (u, t) => { window.__order.push('open'); return wo(u, t); }; });
+  await page.click('#fb'); await new Promise(r => setTimeout(r, 300));
+  const st = await page.evaluate(async () => ({ order: window.__order, clip: (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'), expect: fbPost(), hint: document.getElementById('fbhint').textContent }));
+  ok(`[${dev}] FB コピーしてから新しいタブを開く`, JSON.stringify(st.order) === '["copy:true","open"]', JSON.stringify(st.order));
+  ok(`[${dev}] FB クリップボードに投稿文（結果名・共有URL入り）`, st.clip === st.expect && st.clip.includes('「全力応援」') && st.clip.endsWith('/s/cheer.html'), st.clip.split('\n').at(-1));
+  ok(`[${dev}] FB ボタンの下の案内文`, st.hint === '投稿文は自動でコピーされます。Facebookの投稿欄に貼り付けてください', st.hint);
+  const pos = await page.evaluate(() => { const b = document.querySelector('.sharebar').getBoundingClientRect(), h = document.getElementById('fbhint').getBoundingClientRect(), f = document.getElementById('fb').getBoundingClientRect(); return { below: h.top >= b.bottom && h.top - b.bottom < 20, fs: parseFloat(getComputedStyle(document.getElementById('fbhint')).fontSize), lines: [...document.querySelectorAll('#fbhint .phrase')].map(e => e.getBoundingClientRect().height < 24 && e.getBoundingClientRect().right <= h.right + 1) }; });
+  ok(`[${dev}] FB 案内文はシェアボタンのすぐ下・小さい文字・1句ずつ収まる`, pos.below && pos.fs <= 12 && pos.lines.every(Boolean), JSON.stringify(pos));
+  await page.screenshot({ path: `${OUT}/${dev}-fb-copied.png` });
+  await page.close();
+
+  // コピーできない環境（アプリ内ブラウザ想定）
+  const p2 = await openScreen(dev, BASE + '/');
+  await p2.evaluate(() => { result = 3; showResult(); document.execCommand = () => false; Object.defineProperty(navigator, 'clipboard', { value: undefined }); });
+  await p2.click('#fb'); await new Promise(r => setTimeout(r, 300));
+  const m = await p2.evaluate(() => { const ta = document.getElementById('fbText'), go = document.getElementById('fbGo'); return { shown: !document.getElementById('manualCopy').classList.contains('hidden'), text: ta.value, expect: fbPost(), sel: ta.selectionEnd - ta.selectionStart, go: go.href, target: go.target, rel: go.rel, hint: document.getElementById('fbhint').textContent, fs: parseFloat(getComputedStyle(ta).fontSize), w: document.documentElement.scrollWidth <= innerWidth }; });
+  ok(`[${dev}] FB コピー失敗時は投稿文を表示（全選択）`, m.shown && m.text === m.expect && m.sel === m.text.length && m.hint.startsWith('自動でコピーできませんでした'), JSON.stringify({ shown: m.shown, sel: m.sel, hint: m.hint }));
+  ok(`[${dev}] FB コピー失敗時は自動で移動せず、ボタンから新しいタブ`, p2._nav.length === 0 && m.go === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(`${BASE}/s/cheer.html`) && m.target === '_blank' && m.rel === 'noopener noreferrer', p2._nav.join());
+  ok(`[${dev}] FB 手動コピー欄 16px（iPhoneで拡大しない）・横はみ出しなし`, m.fs === 16 && m.w);
+  await p2.screenshot({ path: `${OUT}/${dev}-fb-manual.png`, fullPage: true });
+  await p2.evaluate(() => { result = 1; showResult(); });
+  ok(`[${dev}] 別の結果を出すと手動コピー欄は閉じ、案内文は元に戻る`, await p2.evaluate(() => document.getElementById('manualCopy').classList.contains('hidden') && document.getElementById('fbhint').textContent === '投稿文は自動でコピーされます。Facebookの投稿欄に貼り付けてください'));
+  ok(`[${dev}] FB JSエラーなし`, page._errors.length === 0 && p2._errors.length === 0, [...page._errors, ...p2._errors].join(' | '));
+  await p2.close();
+}
+
+// ── ライブチケットのボタン：スタート画面と結果画面で同じ新デザイン
+for (const dev of ['pc', 'iphone', 'android', 'small']) {
+  const page = await openScreen(dev, BASE + '/');
+  const look = id => { const a = document.getElementById(id), cs = getComputedStyle(a), r = a.getBoundingClientRect(), l = a.querySelector('.tk-label').getBoundingClientRect(); return { cls: a.className, text: a.textContent, href: a.href, target: a.target, rel: a.rel, bgImg: cs.backgroundImage, border: cs.borderTopStyle + ' ' + cs.borderTopColor, radius: cs.borderTopLeftRadius, h: Math.round(r.height), w: Math.round(r.width), oneLine: l.height < 26, inside: r.left >= 0 && r.right <= innerWidth }; };
+  const top = await page.evaluate(look, 'ticketTop');
+  const near = await page.evaluate(() => { const e = document.querySelector('#intro .event').getBoundingClientRect(), t = document.getElementById('ticketTop').getBoundingClientRect(); return Math.round(t.top - e.bottom); });
+  const start = await page.evaluate(() => { const s = getComputedStyle(document.getElementById('start')); return s.backgroundImage; });
+  const over1 = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+  await page.evaluate(() => { result = 0; showResult(); });
+  const res = await page.evaluate(look, 'ticket');
+  const over2 = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+  ok(`[${dev}] スタート画面にチケットボタン（日付・会場のすぐ下）`, near >= 0 && near <= 24, 'gap=' + near);
+  ok(`[${dev}] チケット 行き先 Peatix・新しいタブ（2つとも）`, [top, res].every(x => x.href === 'https://peatix.com/event/5183023' && x.target === '_blank' && x.rel === 'noopener noreferrer'));
+  ok(`[${dev}] チケット 文言「🎫 ライブチケットを買う（Peatix）」（2つとも同じ）`, top.text === res.text && top.text === '🎫ライブチケットを買う（Peatix）↗', top.text);
+  ok(`[${dev}] チケット 枠線だけのボタン（赤い塗りの診断スタートと別の形）`, [top, res].every(x => x.cls === 'ticketbtn' && x.bgImg === 'none' && x.border.startsWith('solid') && x.radius === '999px') && start.includes('gradient'), JSON.stringify([top.bgImg, top.radius, start.slice(0, 30)]));
+  ok(`[${dev}] チケット 見た目が2つで同じ（高さ・幅）`, top.h === res.h && Math.abs(top.w - res.w) <= 1, JSON.stringify([top.h, top.w, res.h, res.w]));
+  ok(`[${dev}] チケット 文言1行・画面内・横はみ出しなし`, top.oneLine && res.oneLine && top.inside && res.inside && !over1 && !over2, JSON.stringify([top.oneLine, res.oneLine, top.w]));
+  if (dev === 'iphone' || dev === 'small') { await page.evaluate(() => show('intro')); await page.screenshot({ path: `${OUT}/${dev}-intro.png`, fullPage: true }); }
+  await page.close();
+}
+
+// ── キャッシュ設定（firebase.json）：/ と /s/〜 も no-cache、画像は1日
+{
+  const { readFileSync } = await import('node:fs');
+  const H = JSON.parse(readFileSync(ROOT + '/../firebase.json', 'utf8')).hosting.headers;
+  const get = src => H.find(h => h.source === src)?.headers.find(x => x.key === 'Cache-Control')?.value;
+  ok('firebase.json：/ は no-cache', get('/') === 'no-cache');
+  ok('firebase.json：/s/** は no-cache', get('/s/**') === 'no-cache');
+  ok('firebase.json：**/*.html は no-cache のまま', get('**/*.html') === 'no-cache');
+  ok('firebase.json：画像は1日キャッシュのまま', get('**/*.@(webp|jpg|png)') === 'public, max-age=86400');
 }
 
 // ── githack と同じ配信（サブフォルダ・.html 付き・cleanUrls なし）

@@ -37,13 +37,18 @@ for (let t = 0; t < 5; t++) {
 ok('[WebKit] 診断の流れ JSエラーなし', p0._errors.length === 0, p0._errors.join(' | '));
 await c0.close();
 
-// Facebook：シェア画面を開くだけ／♫ 演出／フッターのアイコン（実タップ）
+// Facebook：投稿文をコピーしてからシェア画面／♫ 演出／フッターのアイコン（実タップ）
 {
-  const { ctx, page } = await ctxPage(false);
+  const { ctx, page } = await ctxPage(true);
   await page.goto(BASE + '/');
-  await page.evaluate(() => { result = 4; showResult(); });
+  await page.evaluate(() => { result = 4; showResult(); window.__copied = null; document.addEventListener('copy', () => { window.__copied = document.activeElement.value; }); });
   await page.tap('#fb'); await page.waitForTimeout(400);
-  ok('[WebKit] Facebook はシェア画面を開くだけ', page._nav.length === 1 && page._nav[0] === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(BASE + '/s/mbb.html'), page._nav.join());
+  ok('[WebKit] Facebook シェア画面を開く', page._nav.length === 1 && page._nav[0] === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(BASE + '/s/mbb.html'), page._nav.join());
+  const fb = await page.evaluate(async () => ({ toast: document.getElementById('toast').textContent, manual: !document.getElementById('manualCopy').classList.contains('hidden'), clip: window.__copied || '', expect: fbPost() }));
+  // Windows 版 WebKit はクリップボードを読み戻せないため、copy の瞬間に選ばれていた投稿文で確認する
+  ok('[WebKit] Facebook 投稿文をコピー・「投稿文をコピーしました」', fb.toast === '投稿文をコピーしました' && !fb.manual && fb.clip === fb.expect, JSON.stringify({ toast: fb.toast, manual: fb.manual, clip: fb.clip.slice(0, 30) }));
+  const tk = await page.evaluate(() => [['intro', 'ticketTop'], ['result', 'ticket']].map(([scr, id]) => { show(scr); const a = document.getElementById(id), r = a.getBoundingClientRect(); return [a.textContent, a.href, a.target, Math.round(r.height), a.querySelector('.tk-label').getBoundingClientRect().height < 26]; }));
+  ok('[WebKit] チケットボタン 2つ同じ・1行', JSON.stringify(tk[0]) === JSON.stringify(tk[1]) && tk[0][1] === 'https://peatix.com/event/5183023' && tk[0][2] === '_blank' && tk[0][4], JSON.stringify(tk));
   await page.goto(BASE + '/'); await page.tap('#start');
   await page.tap('#choices button');
   ok('[WebKit] 選択肢で ♫ が出る', await page.evaluate(() => { const n = document.querySelector('body > span.note'); return !!n && n.textContent === '♫' && getComputedStyle(n).animationName === 'float'; }));

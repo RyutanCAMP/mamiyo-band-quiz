@@ -1,0 +1,5 @@
+
+# Firebase CLI のログ・一時ファイル（個人情報を含むためコミットしない）
+firebase-debug.log
+firebase-debug.*.log
+.firebase/
