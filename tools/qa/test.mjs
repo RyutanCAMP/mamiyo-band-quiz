@@ -176,6 +176,47 @@ for (const dev of Object.keys(DEVICES)) {
 }
 
 
+// ── 結果画像（クロ制作 1080x1350）と「画像を保存」
+for (const dev of ['pc', 'iphone', 'android']) {
+  for (let t = 0; t < 5; t++) {
+    const page = await open(dev, BASE + '/');
+    await page.evaluate(v => {
+      window.__log = [];
+      navigator.canShare = o => !!(o && o.files);
+      navigator.share = o => { window.__log.push(['share', o.files[0].name, o.files[0].size, o.files[0].type]); return Promise.resolve(); };
+      window.open = u => { window.__log.push(['open', u]); };
+      result = v; showResult();
+    }, t);
+    await page.waitForFunction(() => { const i = document.getElementById('resultImg'); return i.complete && i.naturalWidth > 0; });
+    const img = await page.$eval('#resultImg', i => ({ src: i.getAttribute('src'), w: i.naturalWidth, h: i.naturalHeight, alt: i.alt, dw: i.getBoundingClientRect().width }));
+    ok(`[${dev}] 結果${t + 1} 結果画像（縦長）表示`, img.src === `assets/result/${IDS[t]}.jpg` && img.w === 1080 && img.h === 1350 && img.alt.includes(NAMES[t]), JSON.stringify(img));
+    await page.waitForFunction(() => imgFile !== null, { timeout: 5000 });
+    await page.click('#saveImg');
+    let log = await page.evaluate(() => window.__log);
+    ok(`[${dev}] 結果${t + 1} 画像を保存（共有シート方式）`, log.length === 1 && log[0][0] === 'share' && log[0][1] === `mamiyoband-sapporo-${IDS[t]}.jpg` && log[0][2] > 100000 && log[0][3] === 'image/jpeg', JSON.stringify(log));
+    // 共有シートが使えない端末（PC など）→ ダウンロード
+    await page.evaluate(() => { window.__log = []; navigator.canShare = () => false; HTMLAnchorElement.prototype.click = function () { window.__log.push(['download', this.download, this.href.slice(0, 5)]); }; });
+    await page.click('#saveImg');
+    log = await page.evaluate(() => window.__log);
+    ok(`[${dev}] 結果${t + 1} 画像を保存（ダウンロード方式）`, log.length === 1 && log[0][0] === 'download' && log[0][1] === `mamiyoband-sapporo-${IDS[t]}.jpg` && log[0][2] === 'blob:', JSON.stringify(log));
+    // 先読み前に押された → 画像を別タブで開く
+    await page.evaluate(() => { window.__log = []; imgFile = null; });
+    await page.click('#saveImg');
+    log = await page.evaluate(() => window.__log);
+    ok(`[${dev}] 結果${t + 1} 画像を保存（未読込時は画像を開く）`, log.length === 1 && log[0][0] === 'open' && log[0][1] === `assets/result/${IDS[t]}.jpg`, JSON.stringify(log));
+    ok(`[${dev}] 結果${t + 1} 画像系 JSエラーなし`, page._errors.length === 0, page._errors.join(' | '));
+    if (dev === 'iphone') await page.screenshot({ path: `${OUT}/${dev}-result-img-${IDS[t]}.png`, fullPage: true });
+    await page.close();
+  }
+}
+// 共有ページの OGP は正式画像
+for (let t = 0; t < 5; t++) {
+  const sp = await open('pc', `${BASE}/s/${IDS[t]}`);
+  const im = await sp.$eval('meta[property="og:image"]', m => m.content);
+  ok(`共有${t + 1} OGP は正式画像（og/final）`, im.startsWith(`https://mamiyoband-live.web.app/og/final/${IDS[t]}.jpg?v=`), im);
+  await sp.close();
+}
+
 // ── 自動コピー失敗時（iPhone Safari で拒否された場合を想定）→ 手動コピー画面
 for (const dev of ['iphone', 'small']) {
   const page = await open(dev, BASE + '/');

@@ -19,6 +19,13 @@ Firebase Hosting public directory: release. Select the authorized Firebase proje
 - Facebook 自動コピー：Clipboard API → 失敗時は execCommand → それも失敗なら投稿文を全選択状態で表示し、手動コピー後に「Facebookのシェア画面へ」で進む（失敗時は自動でFacebookへ移動しない）
 - 注意：確認用環境の共有ページの og:image は正式URLを指すため、正式公開まではSNSのサムネイルは出ない（リンク先は開ける）
 
+## PR #1 取り込み（2026-12-05、クロの SNS 画像 正式版）
+
+- og:image を `og/final/<id>.jpg`（1200×630、文字なし）に切り替え。og:title には各タイプ名が入っている
+- 結果画面の上部画像を結果別の縦長画像 `assets/result/<id>.jpg`（1080×1350）に差し替え（演出中に先読み）
+- 「画像を保存」ボタン：スマホは共有シート（写真に保存・SNS投稿）、PC はダウンロード、先読み前なら画像を別タブで開く
+- 実機 iPhone の共有シートは未確認（Windows の WebKit には共有機能がないため）→ クリンの実機確認で見る
+
 ## 公開手順（Firebase）
 
 ```
