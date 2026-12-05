@@ -15,7 +15,7 @@ CARDS = [
     ("top", "final5.webp", "5問でわかる", "応援タイプ診断", "あなたの中にある、応援のカタチ。", False),
     ("volunteer", "final0.webp", "私の応援タイプは", "ボラスタ", "一緒に、伝説を作る。", False),
     ("online", "final2.webp", "私の応援タイプは", "オンラインボラスタ", "距離を超えて、力になる。", False),
-    ("audience", "final5.webp", "私の応援タイプは", "一般", "音の中で、心を解き放つ。", False),
+    ("audience", "final5.webp", "私の応援タイプは", "ライブ参加", "音の中で、心を解き放つ。", False),
     ("cheer", "final4.webp", "私の応援タイプは", "全力応援", "好きという気持ちが、火を灯す。", False),
     ("mbb", "final4.webp", "激レア・シークレット", "MBB全力応援団長", "氷を溶かす、奇跡の熱量。", True),
 ]
