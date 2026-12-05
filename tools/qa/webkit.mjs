@@ -37,32 +37,21 @@ for (let t = 0; t < 5; t++) {
 ok('[WebKit] 診断の流れ JSエラーなし', p0._errors.length === 0, p0._errors.join(' | '));
 await c0.close();
 
-// Facebook 自動コピー（実タップ＝ユーザー操作扱い）
-for (const grant of [true, false]) {
-  const { ctx, page } = await ctxPage(grant);
-  await page.goto(BASE + '/');
-  await page.evaluate(() => { result = 0; showResult(); });
-  await page.tap('#fb'); await page.waitForTimeout(1500);
-  const st = await page.evaluate(() => ({ copied: document.getElementById('copyPost').textContent, manual: !document.getElementById('manualCopy').classList.contains('hidden') }));
-  const went = page._nav.some(u => u.includes('facebook.com/sharer'));
-  let clip = '';
-  if (grant) clip = await page.evaluate(() => navigator.clipboard.readText()).catch(e => 'readText不可: ' + e.message);
-  console.log(`  権限付与=${grant}: コピー=${st.copied} 手動画面=${st.manual} FB遷移=${went} クリップボード先頭=${clip.slice(0, 20).replace(/\n/g, '⏎')}`);
-  ok(`[WebKit 権限${grant ? 'あり' : 'なし'}] 自動コピー成功→FBへ、または失敗→手動コピー画面（行き止まりなし）`, (st.copied.includes('済み') && went && !st.manual) || (st.manual && !went));
-  ok(`[WebKit 権限${grant ? 'あり' : 'なし'}] JSエラーなし`, page._errors.length === 0, page._errors.join(' | '));
-  await ctx.close();
-}
-// 強制失敗 → 手動コピー
+// Facebook：シェア画面を開くだけ／♫ 演出／フッターのアイコン（実タップ）
 {
   const { ctx, page } = await ctxPage(false);
   await page.goto(BASE + '/');
-  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('NotAllowedError')); document.execCommand = () => false; result = 4; showResult(); });
-  await page.tap('#fb'); await page.waitForTimeout(1200);
-  const v = await page.inputValue('#fbText');
-  ok('[WebKit] 強制失敗時は手動コピー画面・FBへ移動しない', v.includes('「MBB全力応援団長」') && page._nav.length === 0);
-  await page.tap('#fbGo'); await page.waitForTimeout(400);
-  ok('[WebKit] 手動コピー画面から FB へ', page._nav.some(u => u.includes('facebook.com/sharer')));
-  await page.screenshot({ path: `${OUT}/webkit-manualcopy.png`, fullPage: true });
+  await page.evaluate(() => { result = 4; showResult(); });
+  await page.tap('#fb'); await page.waitForTimeout(400);
+  ok('[WebKit] Facebook はシェア画面を開くだけ', page._nav.length === 1 && page._nav[0] === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(BASE + '/s/mbb.html'), page._nav.join());
+  await page.goto(BASE + '/'); await page.tap('#start');
+  await page.tap('#choices button');
+  ok('[WebKit] 選択肢で ♫ が出る', await page.evaluate(() => { const n = document.querySelector('body > span.note'); return !!n && n.textContent === '♫' && getComputedStyle(n).animationName === 'float'; }));
+  await page.waitForTimeout(800);
+  ok('[WebKit] ♫ はアニメ後に削除', await page.evaluate(() => document.querySelectorAll('span.note').length === 0));
+  const f = await page.evaluate(() => [...document.querySelectorAll('footer nav.social-icons a')].map(a => { const r = a.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), a.getAttribute('aria-label')]; }));
+  ok('[WebKit] フッターのアイコン5つ・46px', f.length === 5 && f.every(x => x[0] === 46 && x[1] === 46), JSON.stringify(f));
+  ok('[WebKit] JSエラーなし（FB・♫・フッター）', page._errors.length === 0, page._errors.join(' | '));
   await ctx.close();
 }
 // 共有ページ
