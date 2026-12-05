@@ -13,7 +13,7 @@ async function ctxPage(grant) {
   if (grant) await ctx.grantPermissions(['clipboard-read']).catch(e => console.log('grant:', e.message.split('\n')[0]));
   const page = await ctx.newPage(); page._errors = []; page._nav = [];
   page.on('pageerror', e => page._errors.push(String(e)));
-  await page.route(u => !u.href.startsWith('http://127.0.0.1:'), r => { page._nav.push(r.request().url()); r.fulfill({ status: 204, body: '' }); });
+  await ctx.route(u => !u.href.startsWith('http://127.0.0.1:'), r => { page._nav.push(r.request().url()); r.fulfill({ status: 204, body: '' }); });
   return { ctx, page };
 }
 

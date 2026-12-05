@@ -38,6 +38,12 @@ Firebase Hosting public directory: release. Select the authorized Firebase proje
 8. 結果画面のライブ情報の枠（.gig）を削除。共有ページの .gig は残す
 9. シェアボタンを「結果をシェア」の見出し＋ Facebook・LINE・𝕏 の横1列に（300px未満だけ2段）
 
+## クリン検証（86e0014）の指摘3点（2026-12-05）
+
+1. シェアボタン（Facebook・LINE・𝕏）は新しいタブで開く。ポップアップがブロックされたら今のタブで開く。開いたタブの opener は切る（'noopener' 指定だと戻り値が常に null になりブロック判定ができないため）
+2. 使っていない仮画像 release/og/provisional/ と tools/make_provisional_og.py を削除。tools/update_share_meta.mjs は og/final だけを使う
+3. 関数名 open：ページ（release/）には無く、試験スクリプト tools/qa/test.mjs の補助関数だった → openScreen に改名
+
 ## 公開手順（Firebase）
 
 ```

@@ -3,8 +3,7 @@
 //   node tools/update_share_meta.mjs                       … 既定の公開URLで更新
 //   node tools/update_share_meta.mjs --site=https://xxx.web.app/   … 公開URLを変えるとき
 //
-// 画像の選び方：release/og/final/<id>.jpg（クロちゃんの正式画像）があればそれを使い、
-// なければ release/og/provisional/<id>.jpg（仮画像）を使う。
+// 画像：release/og/final/<id>.jpg（クロの正式画像）。無ければエラーで止まる。
 // 画像URLには内容のハッシュ ?v=xxxxxxxx を付けるので、差し替え時に SNS のキャッシュが残りにくい。
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -39,15 +38,11 @@ const PAGES = [
 const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 function image(id) {
-  for (const kind of ['final', 'provisional']) {
-    const rel = `og/${kind}/${id}.jpg`;
-    const abs = path.join(REL, rel);
-    if (existsSync(abs)) {
-      const v = createHash('sha256').update(readFileSync(abs)).digest('hex').slice(0, 8);
-      return { kind, url: `${SITE}${rel}?v=${v}` };
-    }
-  }
-  throw new Error(`OGP image missing for ${id}`);
+  const rel = `og/final/${id}.jpg`;
+  const abs = path.join(REL, rel);
+  if (!existsSync(abs)) throw new Error(`OGP image missing: release/${rel}`);
+  const v = createHash('sha256').update(readFileSync(abs)).digest('hex').slice(0, 8);
+  return { url: `${SITE}${rel}?v=${v}` };
 }
 
 const report = [];
@@ -83,9 +78,7 @@ for (const p of PAGES) {
   // メイン画面の共有URLの起点
   html = html.replace(/const OFFICIAL='[^']*';/, `const OFFICIAL='${SITE}';`);
   writeFileSync(file, html);
-  report.push(`${p.file.padEnd(18)} ${img.kind === 'final' ? '正式' : '仮  '}  ${img.url}`);
+  report.push(`${p.file.padEnd(18)} ${img.url}`);
 }
 console.log(`公開URL: ${SITE}`);
 console.log(report.join('\n'));
-const prov = PAGES.filter(p => image(p.id).kind === 'provisional').map(p => p.id);
-if (prov.length) console.log(`\n※ 仮画像のまま: ${prov.join(', ')}（正式画像は release/og/final/<id>.jpg に置いて再実行）`);

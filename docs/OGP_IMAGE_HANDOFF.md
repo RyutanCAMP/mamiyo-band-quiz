@@ -14,8 +14,8 @@
 | mbb | MBB全力応援団長（激レア） | https://mamiyoband-live.web.app/s/mbb |
 
 - 正式画像：`release/og/final/<id>.jpg`（クロちゃん制作）
-- 仮画像：`release/og/provisional/<id>.jpg`（シクロがポスター原画から作成。`tools/make_provisional_og.py`）
-- `final` にファイルがあれば自動でそちらが使われ、なければ仮画像が使われる。
+- 仮画像（`release/og/provisional/`）と作成スクリプトは、正式画像の取り込み後に削除した（2026-12-05）。
+- 正式画像が無いと `tools/update_share_meta.mjs` はエラーで止まる。
 
 ## 画像の条件
 
@@ -38,7 +38,7 @@ node tools/update_share_meta.mjs
 node tools/update_share_meta.mjs --site=https://<確定したURL>/
 ```
 
-実行結果に「正式／仮」の一覧が出る。仮が残っていれば最後に一覧表示される。
+実行結果に各ページの画像URLが一覧で出る。
 
 ## 公開後の確認（クリン）
 

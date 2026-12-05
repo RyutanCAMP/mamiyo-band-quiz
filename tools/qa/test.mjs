@@ -27,9 +27,8 @@ import { spawn } from 'node:child_process';
 const chrome = { kill() {} };
 let browser;
 for (let i = 0; i < 40 && !browser; i++) { try { browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null }); } catch { await new Promise(r => setTimeout(r, 250)); } }
-await browser.defaultBrowserContext().overridePermissions(BASE, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
 
-async function open(dev, url) {
+async function openScreen(dev, url, { realOpen = false } = {}) {
   const page = await browser.newPage();
   const d = DEVICES[dev];
   await page.setViewport({ width: d.width, height: d.height, isMobile: d.mobile, hasTouch: d.mobile, deviceScaleFactor: 1 });
@@ -44,12 +43,16 @@ async function open(dev, url) {
     if (r.isNavigationRequest()) { page._nav.push(u); return r.respond({ status: 204, body: '' }); }
     r.abort();
   });
+  if (!realOpen) {
+    await page.exposeFunction('__recordOpen', u => page._nav.push(u));
+    await page.evaluateOnNewDocument(() => { window.open = (u, t) => { window.__recordOpen(String(u)); return { opener: window, closed: false }; }; });
+  }
   await page.goto(url, { waitUntil: 'load' });
   return page;
 }
 
 // 各タイプになる回答（激レア抽選は外した状態で総当たり）
-const probe = await open('pc', BASE + '/');
+const probe = await openScreen('pc', BASE + '/');
 const combos = await probe.evaluate(() => {
   const found = {};
   for (let n = 0; n < 1024; n++) {
@@ -67,7 +70,7 @@ await probe.close();
 
 for (const dev of Object.keys(DEVICES)) {
   for (let t = 0; t < 5; t++) {
-    const page = await open(dev, BASE + '/');
+    const page = await openScreen(dev, BASE + '/');
     const answers = t === 4 ? combos[0] : combos[t];
     await page.click('#start');
     // 回答（3問目で一度「前の質問」に戻ってから再回答）
@@ -143,7 +146,7 @@ for (const dev of Object.keys(DEVICES)) {
     await page.close();
   }
   // トップ画面
-  const page = await open(dev, BASE + '/');
+  const page = await openScreen(dev, BASE + '/');
   await page.screenshot({ path: `${OUT}/${dev}-intro.png`, fullPage: true });
   await page.click('#start'); await page.screenshot({ path: `${OUT}/${dev}-quiz.png` });
   const backHidden = await page.$eval('#back', e => getComputedStyle(e).visibility);
@@ -152,7 +155,7 @@ for (const dev of Object.keys(DEVICES)) {
 
   // 共有ページ
   for (let t = 0; t < 5; t++) {
-    const sp = await open(dev, `${BASE}/s/${IDS[t]}`);
+    const sp = await openScreen(dev, `${BASE}/s/${IDS[t]}`);
     const meta = await sp.evaluate(() => Object.fromEntries([...document.querySelectorAll('meta[property^="og:"],meta[name^="twitter:"]')].map(m => [m.getAttribute('property') || m.name, m.content])));
     ok(`[${dev}] 共有${t + 1} OGP タイトル一致`, meta['og:title'] === `私の応援タイプは「${NAMES[t]}」！` && meta['twitter:title'] === meta['og:title']);
     ok(`[${dev}] 共有${t + 1} OGP 画像は絶対URL・結果別`, meta['og:image'].startsWith(`https://mamiyoband-live.web.app/og/`) && meta['og:image'].includes(`/${IDS[t]}.jpg`) && meta['twitter:image'] === meta['og:image'] && meta['twitter:card'] === 'summary_large_image');
@@ -175,7 +178,7 @@ for (const dev of Object.keys(DEVICES)) {
 
 // ── 選択肢を押したときの ♫ 演出（旧版 sapporo-v5 と同じ動き）
 for (const dev of ['pc', 'iphone', 'small']) {
-  const page = await open(dev, BASE + '/');
+  const page = await openScreen(dev, BASE + '/');
   await page.click('#start');
   for (let q = 0; q < 5; q++) {
     await page.waitForFunction(i => document.getElementById('count').textContent === `${i + 1} / 5`, {}, q);
@@ -193,7 +196,7 @@ for (const dev of ['pc', 'iphone', 'small']) {
   await page.close();
 }
 {
-  const page = await open('iphone', BASE + '/');
+  const page = await openScreen('iphone', BASE + '/');
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await page.click('#start');
   await page.click('#choices button');
@@ -204,7 +207,7 @@ for (const dev of ['pc', 'iphone', 'small']) {
 // ── 結果画像（クロ制作 1080x1350）の表示と先読み
 for (const dev of ['pc', 'iphone', 'android']) {
   for (let t = 0; t < 5; t++) {
-    const page = await open(dev, BASE + '/');
+    const page = await openScreen(dev, BASE + '/');
     const pre = [];
     page.on('request', r => { if (r.url().includes('/assets/result/')) pre.push(r.url()); });
     await page.evaluate(v => { result = v; prepareImage(); }, t);
@@ -221,7 +224,7 @@ for (const dev of ['pc', 'iphone', 'android']) {
 }
 // 共有ページの OGP は正式画像
 for (let t = 0; t < 5; t++) {
-  const sp = await open('pc', `${BASE}/s/${IDS[t]}`);
+  const sp = await openScreen('pc', `${BASE}/s/${IDS[t]}`);
   const im = await sp.$eval('meta[property="og:image"]', m => m.content);
   ok(`共有${t + 1} OGP は正式画像（og/final）`, im.startsWith(`https://mamiyoband-live.web.app/og/final/${IDS[t]}.jpg?v=`), im);
   await sp.close();
@@ -229,7 +232,7 @@ for (let t = 0; t < 5; t++) {
 
 // ── 削除した部品が残っていない
 {
-  const page = await open('iphone', BASE + '/');
+  const page = await openScreen('iphone', BASE + '/');
   await page.evaluate(() => { result = 0; showResult(); });
   const gone = await page.evaluate(() => ['copyPost', 'fbhint', 'manualCopy', 'fbText', 'fbGo', 'saveImg', 'savehint', 'skipStage'].filter(id => document.getElementById(id)));
   ok('削除した部品（FBコピー・画像を保存・スキップ）が残っていない', gone.length === 0, gone.join());
@@ -243,7 +246,7 @@ for (let t = 0; t < 5; t++) {
 
 // ── 結果発表の演出（スキップなし・約2.2秒で自動で閉じる・Escで閉じる）
 for (const dev of ['pc', 'iphone']) {
-  const page = await open(dev, BASE + '/');
+  const page = await openScreen(dev, BASE + '/');
   await page.click('#start');
   for (let q = 0; q < 5; q++) {
     await page.waitForFunction(i => document.getElementById('count').textContent === `${i + 1} / 5`, {}, q);
@@ -277,7 +280,7 @@ for (const dev of ['pc', 'iphone']) {
     ['https://youtube.com/@mamiyo-channel', 'YouTube'], ['https://lin.ee/IDsXHf4', 'LINE公式アカウント']];
   for (const [label, url] of [['トップ', BASE + '/'], ...IDS.map((id, i) => [`共有${i + 1}`, `${BASE}/s/${id}`])]) {
     for (const dev of ['iphone', 'small']) {
-      const page = await open(dev, url);
+      const page = await openScreen(dev, url);
       const f = await page.evaluate(() => {
         const nav = document.querySelector('footer.footer nav.social-icons');
         if (!nav) return null;
@@ -332,7 +335,7 @@ for (const dev of ['pc', 'iphone']) {
 
 // ── 結果カード（SUPPORT PASS なし）・ライブ情報の枠なし・シェアボタン横1列
 for (const w of [320, 360, 390, 430, 600, 1280]) {
-  const page = await open(w < 600 ? 'iphone' : 'pc', BASE + '/');
+  const page = await openScreen(w < 600 ? 'iphone' : 'pc', BASE + '/');
   await page.setViewport({ width: w, height: 900, deviceScaleFactor: 1 });
   await page.evaluate(() => { result = 1; showResult(); });
   const r = await page.evaluate(() => {
@@ -353,18 +356,61 @@ for (const w of [320, 360, 390, 430, 600, 1280]) {
   await page.close();
 }
 
+// ── シェアボタンは新しいタブで開く（本物の window.open）
+for (const dev of ['pc', 'iphone']) {
+  for (const [id, hosts] of [['fb', ['www.facebook.com']], ['line', ['line.me', 'www.line.me']], ['xshare', ['twitter.com', 'x.com']]]) {  // 右側はサービス側のリダイレクト先
+    const page = await openScreen(dev, BASE + '/', { realOpen: true });
+    await page.evaluate(() => { result = 2; showResult(); });
+    const before = page.url();
+    const seen = []; let tab = null;
+    const h = t => { if (t.type() === 'page' && t !== page.target()) { seen.push(t.url()); if (hosts.some(h => t.url().startsWith('https://' + h + '/'))) tab = t; } };
+    browser.on('targetcreated', h); browser.on('targetchanged', h);
+    await page.click('#' + id);
+    for (let i = 0; i < 40 && !tab; i++) await new Promise(r => setTimeout(r, 100));
+    browser.off('targetcreated', h); browser.off('targetchanged', h);
+    const first = seen.find(u => hosts.some(h => u.startsWith('https://' + h + '/'))) || seen.join(' ');
+    if (tab) { const tp = await tab.page().catch(() => null); if (tp) await tp.close().catch(() => {}); }
+    const st = await page.evaluate(() => ({ url: location.href, result: !document.getElementById('result').classList.contains('hidden'), name: document.getElementById('name').textContent }));
+    ok(`[${dev}] ${id} 新しいタブで開く`, !!tab, first.slice(0, 70));
+    ok(`[${dev}] ${id} 元のタブに結果が残る`, st.url === before && st.result && st.name === '一般' && page._nav.length === 0, JSON.stringify(st));
+    await page.close();
+  }
+  // 新しいタブから元のタブを操作できない（opener を切っている）
+  {
+    const page = await openScreen(dev, BASE + '/', { realOpen: true });
+    const tP = browser.waitForTarget(t => t.type() === 'page' && t.url().endsWith('/s/mbb'), { timeout: 5000 });
+    await page.evaluate(() => openShare(location.origin + '/s/mbb'));
+    const tp = await (await tP).page();
+    await tp.waitForFunction(() => document.readyState === 'complete');
+    ok(`[${dev}] 新しいタブの window.opener は null`, await tp.evaluate(() => window.opener === null));
+    await tp.close(); await page.close();
+  }
+  // ポップアップがブロックされた場合 → 今のタブで開く
+  for (const [id, pre] of [['fb', 'https://www.facebook.com/sharer/sharer.php?u='], ['line', 'https://line.me/R/share?text='], ['xshare', 'https://twitter.com/intent/tweet?text=']]) {
+    const page = await openScreen(dev, BASE + '/', { realOpen: true });
+    await page.evaluate(() => { window.open = () => null; result = 2; showResult(); });
+    await page.click('#' + id); await new Promise(r => setTimeout(r, 400));
+    ok(`[${dev}] ${id} ブロック時は今のタブで開く`, page._nav.length === 1 && page._nav[0].startsWith(pre), page._nav.join());
+    ok(`[${dev}] ${id} ブロック時 JSエラーなし`, page._errors.length === 0, page._errors.join(' | '));
+    await page.close();
+  }
+}
+// ── 使っていない仮画像は公開フォルダに無い
+ok('release/og/provisional が無い', (await status(`${BASE}/og/provisional/top.jpg`)) === 404);
+ok('正式画像 og/final は配信される', (await status(`${BASE}/og/final/top.jpg`)) === 200);
+
 // ── githack と同じ配信（サブフォルダ・.html 付き・cleanUrls なし）
 {
   const PRE = '/RyutanCAMP/mamiyo-band-quiz/0000000/release', GP = 8803, GB = `http://127.0.0.1:${GP}${PRE}`;
   const gs = await serve(ROOT, GP, { clean: false, prefix: PRE });
   for (let t = 0; t < 5; t++) {
-    const page = await open('iphone', GB + '/index.html');
+    const page = await openScreen('iphone', GB + '/index.html');
     await page.evaluate(v => { result = v; showResult(); }, t);
     await page.click('#line'); await new Promise(r => setTimeout(r, 300));
     const u = new URL(page._nav[0]).searchParams.get('text').split('\n').at(-1);
     ok(`[githack形式] 結果${t + 1} 共有URL`, u === `${GB}/s/${IDS[t]}.html`, u);
     ok(`[githack形式] 結果${t + 1} 共有先が404にならない`, await status(u) === 200);
-    const sp = await open('iphone', u);
+    const sp = await openScreen('iphone', u);
     await Promise.all([sp.waitForNavigation({ waitUntil: 'load' }), sp.click('a.primary[href="../index.html"]')]);
     ok(`[githack形式] 結果${t + 1} 共有ページから診断へ戻る`, await sp.evaluate(() => !document.getElementById('intro').classList.contains('hidden')), sp.url());
     await sp.close(); await page.close();
@@ -372,7 +418,7 @@ for (const w of [320, 360, 390, 430, 600, 1280]) {
   gs.close();
 }
 
-await browser.close(); chrome.kill(); srv.close();
+browser.disconnect(); srv.close();
 const fail = results.filter(r => !r.pass);
 writeFileSync(`${OUT}/results.json`, JSON.stringify(results, null, 1));
 console.log(`\n合計 ${results.length} 件 / 合格 ${results.length - fail.length} / 不合格 ${fail.length}`);
