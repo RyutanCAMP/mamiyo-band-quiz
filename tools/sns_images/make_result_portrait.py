@@ -8,7 +8,20 @@ import sys
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageChops
-from sns_common import CARDS, F, FB, FR, fit, logo_mask
+from sns_common import CARDS, F, FB, FR, fit
+
+LOGO_BOX = (52, 101, 838, 829)  # ロゴ全体（余白だけ除く）— sns_common.logo_mask と同じ範囲
+
+def logo_layers(path):
+    """ロゴの形（アルファ）と色を返す。白だけでなく赤などの色文字もそのまま使う。
+    アルファは RGB の最大値から作る（白・グレーは従来の明るさ基準と同じ値になる）。
+    色はアルファで割り戻し、ふちが灰色にならないようにする。"""
+    rgb = np.asarray(Image.open(path).convert("RGB").crop(LOGO_BOX), float)
+    mx = rgb.max(axis=2)
+    a = np.clip((mx - 30) / 170, 0, 1)
+    col = np.where(mx[..., None] > 0, rgb / np.maximum(mx, 1)[..., None] * 255, 255)
+    return (Image.fromarray((a * 255).astype(np.uint8)),
+            Image.fromarray(np.clip(col, 0, 255).astype(np.uint8)))
 
 W, H = 1080, 1350
 ICE_POSTERS = {"final5.webp"}  # 札幌時計台・雪のポスター
@@ -39,6 +52,7 @@ def frost(seed, strength):
     return L.point(lambda v: int(v * strength))
 
 def card(assets, logo, cid, poster, label, title, catch, secret, out):
+    logo, logo_col = logo
     ice = poster in ICE_POSTERS
     accent = (255, 205, 110) if secret else ((120, 200, 255) if ice else (255, 84, 66))
     glowc = (255, 170, 80) if secret else ((110, 180, 255) if ice else (255, 90, 50))
@@ -85,12 +99,14 @@ def card(assets, logo, cid, poster, label, title, catch, secret, out):
     # 4) ロゴ：写真と文字の境目にまたがせる（右寄せ）
     lh = 330
     la = logo.resize((round(logo.width * lh / logo.height), lh), Image.LANCZOS)
+    lc = logo_col.resize(la.size, Image.LANCZOS)
     lx, ly = W - 64 - la.width, H - 90 - lh
     m = Image.new("L", (W, H), 0); m.paste(la, (lx, ly))
     g = m.filter(ImageFilter.GaussianBlur(16)).point(lambda v: v * 75 // 100)
     base = ImageChops.add(base, Image.merge("RGB", [g.point(lambda v, c=c: v * c // 255) for c in glowc]))
     base = Image.composite(Image.new("RGB", (W, H), (0, 0, 0)), base, m.filter(ImageFilter.GaussianBlur(3)).point(lambda v: v // 2))
-    base = Image.composite(Image.new("RGB", (W, H), (255, 255, 255)), base, m)
+    cm = Image.new("RGB", (W, H), (255, 255, 255)); cm.paste(lc, (lx, ly))
+    base = Image.composite(cm, base, m)
 
     # 5) 文字は2つだけ。極太＋ポスターと同じ斜体で勢いを出し、アクセント色の光でなじませる
     FBK = "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc"
@@ -125,6 +141,6 @@ def card(assets, logo, cid, poster, label, title, catch, secret, out):
     base.save(out / f"{cid}.jpg", "JPEG", quality=88, optimize=True, progressive=True)
 
 if __name__ == "__main__":
-    a, l, o = Path(sys.argv[1]), logo_mask(sys.argv[2]), Path(sys.argv[3])
+    a, l, o = Path(sys.argv[1]), logo_layers(sys.argv[2]), Path(sys.argv[3])
     for c in CARDS:
         card(a, l, *c, o); print(c[0], (o / f"{c[0]}.jpg").stat().st_size // 1024, "KB")
