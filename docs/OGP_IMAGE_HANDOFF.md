@@ -9,7 +9,7 @@
 | top | トップ（診断そのもの） | https://mamiyoband-live.web.app/ |
 | volunteer | ボラスタ | https://mamiyoband-live.web.app/s/volunteer |
 | online | オンラインボラスタ | https://mamiyoband-live.web.app/s/online |
-| audience | 一般 | https://mamiyoband-live.web.app/s/audience |
+| audience | ライブ参加 | https://mamiyoband-live.web.app/s/audience |
 | cheer | 全力応援 | https://mamiyoband-live.web.app/s/cheer |
 | mbb | MBB全力応援団長（激レア） | https://mamiyoband-live.web.app/s/mbb |
 

@@ -20,7 +20,7 @@ const DEVICES = {
   android: { width: 412, height: 915, mobile: true, ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36' },
   small: { width: 320, height: 568, mobile: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1' },
 };
-const NAMES = ['ボラスタ', 'オンラインボラスタ', '一般', '全力応援', 'MBB全力応援団長'];
+const NAMES = ['ボラスタ', 'オンラインボラスタ', 'ライブ参加', '全力応援', 'MBB全力応援団長'];
 const IDS = ['volunteer', 'online', 'audience', 'cheer', 'mbb'];
 
 import { spawn } from 'node:child_process';
@@ -129,6 +129,7 @@ for (const dev of Object.keys(DEVICES)) {
       ok(`[${dev}] 結果${t + 1} X 文字数OK`, parsed.valid, `weighted=${parsed.weightedLength}/280`);
       ok(`[${dev}] 結果${t + 1} X ハッシュタグ4種`, ['#マミヨバンド', '#マミヨバンド応援診断', '#札幌ライブ', '#Reyou'].every(h => (xp.get('text') || '').split(/\s/).includes(h)));
       ok(`[${dev}] 結果${t + 1} X 共有URL`, xp.get('url') === SHARE(t));
+      ok(`[${dev}] 結果${t + 1} X 投稿文に診断名`, (xp.get('text') || '').includes(`「${NAMES[t]}」`));
       if (dev === 'iphone') writeFileSync(`${OUT}/x-${IDS[t]}.txt`, xFull);
       // Facebook（シェア画面を開くだけ）
       page._nav.length = 0;
@@ -372,7 +373,7 @@ for (const dev of ['pc', 'iphone']) {
     if (tab) { const tp = await tab.page().catch(() => null); if (tp) await tp.close().catch(() => {}); }
     const st = await page.evaluate(() => ({ url: location.href, result: !document.getElementById('result').classList.contains('hidden'), name: document.getElementById('name').textContent }));
     ok(`[${dev}] ${id} 新しいタブで開く`, !!tab, first.slice(0, 70));
-    ok(`[${dev}] ${id} 元のタブに結果が残る`, st.url === before && st.result && st.name === '一般' && page._nav.length === 0, JSON.stringify(st));
+    ok(`[${dev}] ${id} 元のタブに結果が残る`, st.url === before && st.result && st.name === 'ライブ参加' && page._nav.length === 0, JSON.stringify(st));
     await page.close();
   }
   // 新しいタブから元のタブを操作できない（opener を切っている）
@@ -398,6 +399,29 @@ for (const dev of ['pc', 'iphone']) {
 // ── 使っていない仮画像は公開フォルダに無い
 ok('release/og/provisional が無い', (await status(`${BASE}/og/provisional/top.jpg`)) === 404);
 ok('正式画像 og/final は配信される', (await status(`${BASE}/og/final/top.jpg`)) === 200);
+
+// ── 「一般」→「ライブ参加」（チケット案内も含め release/ に「一般」を残さない）
+{
+  const page = await openScreen('iphone', BASE + '/');
+  await page.evaluate(() => { result = 2; showResult(); });
+  const r = await page.evaluate(() => ({ name: document.getElementById('name').textContent, note: document.querySelector('.ticketnote').textContent, alt: document.getElementById('resultImg').alt, img: document.getElementById('resultImg').getAttribute('src') }));
+  ok('結果画面の診断名は「ライブ参加」', r.name === 'ライブ参加' && r.alt.includes('「ライブ参加」') && r.img === 'assets/result/audience.jpg', JSON.stringify(r));
+  ok('チケット案内も「ライブ参加」', r.note === 'ボラスタ・オンラインボラスタライブ参加・全力応援の詳細はPeatixへ', r.note);
+  const nw = await page.evaluate(() => [...document.querySelectorAll('.ticketnote .phrase')].map(e => { const z = e.getBoundingClientRect(), p = e.parentElement.getBoundingClientRect(); return z.left >= p.left - 1 && z.right <= p.right + 1 && z.height < 24; }));
+  ok('チケット案内は1行ずつ収まる（iPhone幅）', nw.every(Boolean), JSON.stringify(nw));
+  {
+    const sm = await openScreen('small', BASE + '/');
+    await sm.evaluate(() => { result = 2; showResult(); });
+    const nw2 = await sm.evaluate(() => [...document.querySelectorAll('.ticketnote .phrase')].map(e => { const z = e.getBoundingClientRect(), p = e.parentElement.getBoundingClientRect(); return z.left >= p.left - 1 && z.right <= p.right + 1 && z.height < 24; }));
+    ok('チケット案内は1行ずつ収まる（320px幅）', nw2.every(Boolean), JSON.stringify(nw2));
+    await sm.close();
+  }
+  for (const f of ['/', '/s/volunteer', '/s/online', '/s/audience', '/s/cheer', '/s/mbb']) ok(`release${f} に「一般」が無い`, !(await (await fetch(BASE + f)).text()).includes('一般'));
+  const sp = await openScreen('iphone', `${BASE}/s/audience`);
+  const t = await sp.evaluate(() => ({ title: document.title, h2: document.querySelector('h2').textContent, body: document.body.innerText }));
+  ok('共有ページ（/s/audience のまま）の title・見出しが「ライブ参加」', t.title === '札幌ライブ応援診断 | ライブ参加' && t.h2 === 'ライブ参加' && !t.body.includes('一般'), JSON.stringify({ title: t.title, h2: t.h2 }));
+  await sp.close(); await page.close();
+}
 
 // ── githack と同じ配信（サブフォルダ・.html 付き・cleanUrls なし）
 {

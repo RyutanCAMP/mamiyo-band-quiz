@@ -25,7 +25,7 @@ const PAGES = [
     desc: '雪の札幌をめぐる5つの選択。あなたらしい応援のカタチを見つけよう。', alt: 'マミヨバンド札幌ライブ応援診断' },
   { id: 'volunteer', name: 'ボラスタ', catch: '一緒に、伝説を作る。' },
   { id: 'online', name: 'オンラインボラスタ', catch: '距離を超えて、力になる。' },
-  { id: 'audience', name: '一般', catch: '音の中で、心を解き放つ。' },
+  { id: 'audience', name: 'ライブ参加', catch: '音の中で、心を解き放つ。' },
   { id: 'cheer', name: '全力応援', catch: '好きという気持ちが、火を灯す。' },
   { id: 'mbb', name: 'MBB全力応援団長', catch: '氷を溶かす、奇跡の熱量。' },
 ].map(p => p.file ? p : {

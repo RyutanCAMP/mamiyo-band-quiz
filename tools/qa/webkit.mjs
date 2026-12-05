@@ -4,7 +4,7 @@ import { serve } from './server.mjs';
 const ROOT = process.argv[2], OUT = process.argv[3];
 const PORT = 8804, BASE = `http://127.0.0.1:${PORT}`;
 const srv = await serve(ROOT, PORT);
-const IDS = ['volunteer', 'online', 'audience', 'cheer', 'mbb'], NAMES = ['ボラスタ', 'オンラインボラスタ', '一般', '全力応援', 'MBB全力応援団長'];
+const IDS = ['volunteer', 'online', 'audience', 'cheer', 'mbb'], NAMES = ['ボラスタ', 'オンラインボラスタ', 'ライブ参加', '全力応援', 'MBB全力応援団長'];
 let n = 0, bad = 0; const ok = (k, p, d = '') => { n++; if (!p) bad++; console.log(`${p ? 'PASS' : 'FAIL'}  ${k}${d ? '  — ' + d : ''}`); };
 const browser = await webkit.launch();
 

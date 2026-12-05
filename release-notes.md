@@ -54,3 +54,10 @@ firebase deploy --only hosting --project mamiyoband-live
 ```
 
 ID が取得できなかった場合：`node tools/update_share_meta.mjs --site=https://<新URL>/` を実行してからデプロイする。
+
+## 「一般」→「ライブ参加」（2026-12-05、唐川さん判断・クロ経由）
+
+- PR #2（クロ）を取り込み：結果画像 `assets/result/audience.jpg` の表記を「ライブ参加」に
+- 診断名・共有ページ（title・og:title・twitter:title・alt・見出し）・LINE / X の投稿文を「ライブ参加」に
+- チケット案内も「ボラスタ・オンラインボラスタ／ライブ参加・全力応援の詳細はPeatixへ」に変更。`release/` に「一般」は残っていない
+- id（`audience`）と共有URL（`/s/audience`）は変更なし。見た目は名前以外変わらない（チケット案内は iPhone 幅・320px 幅とも1行ずつ収まる）
