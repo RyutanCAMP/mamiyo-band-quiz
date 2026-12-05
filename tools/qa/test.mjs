@@ -9,6 +9,8 @@ const OUT = process.argv[3];
 mkdirSync(OUT, { recursive: true });
 const PORT = 8801, BASE = `http://127.0.0.1:${PORT}`;
 const srv = await serve(ROOT, PORT);
+const SHARE = t => `${BASE}/s/${IDS[t]}.html`;
+const status = async u => (await fetch(u)).status;
 const results = [];
 const ok = (name, pass, detail = '') => { results.push({ name, pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
 
@@ -38,7 +40,7 @@ async function open(dev, url) {
   await page.setRequestInterception(true);
   page.on('request', r => {
     const u = r.url();
-    if (u.startsWith(BASE) || u.startsWith('data:')) return r.continue();
+    if (u.startsWith('http://127.0.0.1:') || u.startsWith('data:')) return r.continue();
     if (r.isNavigationRequest()) { page._nav.push(u); return r.respond({ status: 204, body: '' }); }
     r.abort();
   });
@@ -111,7 +113,8 @@ for (const dev of Object.keys(DEVICES)) {
       const width = s => [...s].reduce((w, c) => w + (c.charCodeAt(0) < 0x100 ? 0.5 : 1), 0);
       ok(`[${dev}] 結果${t + 1} LINE 共有URL`, !!lineUrl && lineUrl.startsWith('https://line.me/R/share?text='), lineUrl?.slice(0, 40));
       ok(`[${dev}] 結果${t + 1} LINE 空白行なし・1行16字以内`, !lines.includes('') && lines.slice(0, -1).every(l => width(l) <= 16), 'max=' + Math.max(...lines.slice(0, -1).map(width)));
-      ok(`[${dev}] 結果${t + 1} LINE 公式URL`, lines.at(-1) === `https://mamiyoband-live.web.app/s/${IDS[t]}` && lineText.includes(`「${NAMES[t]}」`));
+      ok(`[${dev}] 結果${t + 1} LINE 共有URL（開いている環境基準）`, lines.at(-1) === SHARE(t) && lineText.includes(`「${NAMES[t]}」`));
+      ok(`[${dev}] 結果${t + 1} 共有先が404にならない`, await status(lines.at(-1)) === 200);
       if (dev === 'iphone') writeFileSync(`${OUT}/line-${IDS[t]}.txt`, lineText);
       // X
       page._nav.length = 0;
@@ -122,15 +125,15 @@ for (const dev of Object.keys(DEVICES)) {
       const parsed = twitter.parseTweet(xFull);
       ok(`[${dev}] 結果${t + 1} X 文字数OK`, parsed.valid, `weighted=${parsed.weightedLength}/280`);
       ok(`[${dev}] 結果${t + 1} X ハッシュタグ4種`, ['#マミヨバンド', '#マミヨバンド応援診断', '#札幌ライブ', '#Reyou'].every(h => (xp.get('text') || '').split(/\s/).includes(h)));
-      ok(`[${dev}] 結果${t + 1} X 公式URL`, xp.get('url') === `https://mamiyoband-live.web.app/s/${IDS[t]}`);
+      ok(`[${dev}] 結果${t + 1} X 共有URL`, xp.get('url') === SHARE(t));
       if (dev === 'iphone') writeFileSync(`${OUT}/x-${IDS[t]}.txt`, xFull);
       // Facebook（コピー → シェア）
       page._nav.length = 0;
       await page.click('#fb'); await new Promise(r => setTimeout(r, 1300));
       const fbUrl = page._nav.find(u => u.includes('facebook.com'));
-      ok(`[${dev}] 結果${t + 1} Facebook 共有URL`, fbUrl === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(`https://mamiyoband-live.web.app/s/${IDS[t]}`), fbUrl);
+      ok(`[${dev}] 結果${t + 1} Facebook 共有URL`, fbUrl === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(SHARE(t)), fbUrl);
       const clip = await page.evaluate(() => navigator.clipboard.readText());
-      ok(`[${dev}] 結果${t + 1} Facebook 投稿文コピー`, clip.includes(`「${NAMES[t]}」`) && clip.includes('#マミヨバンド応援診断') && clip.endsWith(`/s/${IDS[t]}`));
+      ok(`[${dev}] 結果${t + 1} Facebook 投稿文コピー`, clip.includes(`「${NAMES[t]}」`) && clip.includes('#マミヨバンド応援診断') && clip.endsWith(SHARE(t)));
       if (dev === 'iphone') writeFileSync(`${OUT}/facebook-${IDS[t]}.txt`, clip);
     }
     // もう一度診断する
@@ -170,6 +173,51 @@ for (const dev of Object.keys(DEVICES)) {
     ok(`[${dev}] 共有${t + 1} JSエラーなし`, sp._errors.length === 0, sp._errors.join(' | '));
     await sp.close();
   }
+}
+
+
+// ── 自動コピー失敗時（iPhone Safari で拒否された場合を想定）→ 手動コピー画面
+for (const dev of ['iphone', 'small']) {
+  const page = await open(dev, BASE + '/');
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('NotAllowedError')); document.execCommand = () => false; });
+  await page.evaluate(() => { result = 3; showResult(); });
+  page._nav.length = 0;
+  await page.click('#fb'); await new Promise(r => setTimeout(r, 1300));
+  const st = await page.evaluate(() => ({ shown: !document.getElementById('manualCopy').classList.contains('hidden'), text: document.getElementById('fbText').value, sel: document.getElementById('fbText').selectionEnd, go: document.getElementById('fbGo').href, hint: document.getElementById('fbhint').textContent }));
+  ok(`[${dev}] コピー失敗時は Facebook へ移動しない`, page._nav.length === 0, page._nav.join());
+  ok(`[${dev}] コピー失敗時は投稿文を表示（全選択済み）`, st.shown && st.text.includes('「全力応援」') && st.text.endsWith(SHARE(3)) && st.sel === st.text.length, st.hint);
+  ok(`[${dev}] 手動コピー後の Facebook ボタン`, st.go === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(SHARE(3)));
+  await page.screenshot({ path: `${OUT}/${dev}-manualcopy.png`, fullPage: true });
+  await Promise.all([new Promise(r => setTimeout(r, 400)), page.click('#fbGo')]);
+  ok(`[${dev}] 手動コピー後 Facebook へ移動`, page._nav.some(u => u.startsWith('https://www.facebook.com/sharer/')));
+  // copyPost ボタン単体でも同じ動き
+  await page.goto(BASE + '/'); await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('x')); document.execCommand = () => false; result = 0; showResult(); });
+  await page.click('#copyPost');
+  ok(`[${dev}] 「投稿文をコピー」失敗時も手動コピー画面`, await page.$eval('#manualCopy', e => !e.classList.contains('hidden')));
+  // 次の診断では手動コピー画面が消えている
+  await page.evaluate(() => { result = 1; showResult(); });
+  ok(`[${dev}] 次の結果では手動コピー画面をリセット`, await page.$eval('#manualCopy', e => e.classList.contains('hidden')) && (await page.$eval('#fbhint', e => e.textContent)).startsWith('Facebookは投稿文が自動で'));
+  ok(`[${dev}] コピー失敗系 JSエラーなし`, page._errors.length === 0, page._errors.join(' | '));
+  await page.close();
+}
+
+// ── githack と同じ配信（サブフォルダ・.html 付き・cleanUrls なし）
+{
+  const PRE = '/RyutanCAMP/mamiyo-band-quiz/0000000/release', GP = 8803, GB = `http://127.0.0.1:${GP}${PRE}`;
+  const gs = await serve(ROOT, GP, { clean: false, prefix: PRE });
+  for (let t = 0; t < 5; t++) {
+    const page = await open('iphone', GB + '/index.html');
+    await page.evaluate(v => { result = v; showResult(); }, t);
+    await page.click('#line'); await new Promise(r => setTimeout(r, 300));
+    const u = new URL(page._nav[0]).searchParams.get('text').split('\n').at(-1);
+    ok(`[githack形式] 結果${t + 1} 共有URL`, u === `${GB}/s/${IDS[t]}.html`, u);
+    ok(`[githack形式] 結果${t + 1} 共有先が404にならない`, await status(u) === 200);
+    const sp = await open('iphone', u);
+    await Promise.all([sp.waitForNavigation({ waitUntil: 'load' }), sp.click('a.primary[href="../index.html"]')]);
+    ok(`[githack形式] 結果${t + 1} 共有ページから診断へ戻る`, await sp.evaluate(() => !document.getElementById('intro').classList.contains('hidden')), sp.url());
+    await sp.close(); await page.close();
+  }
+  gs.close();
 }
 
 await browser.close(); chrome.kill(); srv.close();

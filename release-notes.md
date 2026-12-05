@@ -13,10 +13,16 @@ Firebase Hosting public directory: release. Select the authorized Firebase proje
 - Facebook：シェアボタンで投稿文を自動コピー → シェア画面へ（本文の自動入力はしない）
 - 共有ページの説明文をメイン画面と同じ文単位の改行に揃えた
 
+## 追加（2026-12-05 午後）
+
+- 共有URLは「いま開いているサイト」基準：正式URLでは `/s/<id>`、githack 等の確認用環境では `.../s/<id>.html`。公開前でも共有先が404にならない（`OFFICIAL` 定数は file:// で開いたときだけ使う）
+- Facebook 自動コピー：Clipboard API → 失敗時は execCommand → それも失敗なら投稿文を全選択状態で表示し、手動コピー後に「Facebookのシェア画面へ」で進む（失敗時は自動でFacebookへ移動しない）
+- 注意：確認用環境の共有ページの og:image は正式URLを指すため、正式公開まではSNSのサムネイルは出ない（リンク先は開ける）
+
 ## 公開手順（Firebase）
 
 ```
-npm i -g firebase-tools
+# firebase-tools は C:\Users\Hid0250\dev\.tools\firebase に導入済み（グローバル導入不要）
 firebase login                       # 唐川さんの Google アカウント
 firebase projects:create mamiyoband-live   # ID が使えなければ別案（下記）
 firebase deploy --only hosting --project mamiyoband-live

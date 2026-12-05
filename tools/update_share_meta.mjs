@@ -81,7 +81,7 @@ for (const p of PAGES) {
     .replace(/<link rel="canonical"[^>]*>/g, '')
     .replace(/(<\/title>)/, `$1<!--ogp-->${block}<!--/ogp-->`);
   // メイン画面の共有URLの起点
-  html = html.replace(/const SITE='[^']*';/, `const SITE='${SITE}';`);
+  html = html.replace(/const OFFICIAL='[^']*';/, `const OFFICIAL='${SITE}';`);
   writeFileSync(file, html);
   report.push(`${p.file.padEnd(18)} ${img.kind === 'final' ? '正式' : '仮  '}  ${img.url}`);
 }
